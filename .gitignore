@@ -44,6 +44,8 @@ htmlcov/
 
 # Local configuration (optional)
 config.local.py
+state.json
+songs.json
 
 # Screenshots/videos generated while developing (optional)
 screenshots/*.mp4

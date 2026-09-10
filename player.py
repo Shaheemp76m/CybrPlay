@@ -3,7 +3,7 @@ import json
 import library
 from config import *
 from mutagen.flac import FLAC
-
+import time
 def start_playing(font: raylib.Font, font2: raylib.Font, screen_width: int):
     global music, audio, current_song
     audio = FLAC(songs[current_song])
@@ -131,5 +131,7 @@ current_song: int
 songs: list[str]
 selected_genre: int
 genre_names: list[str]
+start = time.perf_counter()
 genres = library.scan_music()
+print("load state took ", time.perf_counter() - start, " seconds")    # raylib.MaximizeWindow()
 songs, current_song, selected_genre, genre_names = load_state()

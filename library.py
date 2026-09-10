@@ -1,8 +1,12 @@
 from pathlib import Path
 from config import folder
 from mutagen.flac import FLAC
+import json
 
 def scan_music():
+    data = {
+        "songs": {}
+    }
     songs: list[str] = []
     genres: dict[str, list[str]] = {}
     genres["Singles"] = []
@@ -12,19 +16,18 @@ def scan_music():
     for file in music_dir.rglob("*"):
         if file.is_file() and file.suffix.lower() in suported:
             genres = metadata(file, genres)
+            audio: FLAC = FLAC(file)
+            data["songs"][str(file)] = {
+                "modified": file.stat().st_mtime,
+                "title": audio.get("title", ["Unknown"])[0],
+                "artist": audio.get("artist", ["Unknown"])[0],
+                "album": audio.get("album", ["Unknown"])[0],
+                "genre": audio.get("genre", ["Unknown"])[0],
+            }
             songs.append(str(file))
 
-    genres_to_delete: list[str] = []
-    for genre, songs in genres.items():
-        if len(songs) < 3:
-            for song in songs:
-                genres["Singles"].append(str(song))
-                if not genre in genres_to_delete:
-                    genres_to_delete.append(str(genre))
-
-    for genre in genres_to_delete:
-        _ = genres.pop(genre)
-
+    with open("songs.json", "w") as file:
+        json.dump(data, file, indent=4)
     return genres
 
 def metadata(file: Path, genres: dict[str, list[str]]):
