@@ -27,8 +27,6 @@ def renderer():
     raylib.SetConfigFlags(raylib.FLAG_WINDOW_RESIZABLE)
     raylib.SetConfigFlags(raylib.FLAG_WINDOW_TRANSPARENT)
     #FIX: no class name issue
-    start = time.perf_counter()
-    raylib.InitWindow(700, 480,  b"cybrplay")
     print("init window took ", time.perf_counter() - start, " seconds")    # raylib.MaximizeWindow()
     raylib.SetAudioStreamBufferSizeDefault(4096)
     print("audio buffer set took ", time.perf_counter() - start, " seconds")    # raylib.MaximizeWindow()
