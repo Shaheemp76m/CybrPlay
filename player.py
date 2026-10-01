@@ -4,6 +4,7 @@ import library
 from config import *
 from mutagen.flac import FLAC
 import time
+
 def start_playing(font: raylib.Font, font2: raylib.Font, screen_width: int):
     global music, audio, current_song
     audio = FLAC(songs[current_song])
@@ -20,7 +21,7 @@ def start_playing(font: raylib.Font, font2: raylib.Font, screen_width: int):
     info_x = (screen_width - info_width.x) / 2
     return fading_in, fading_in_frames, title, info, song_x, info_x
 
-def song_change(go_to: str, font: raylib.Font, font2: raylib.Font, cursor: int, screen_width: int):
+def song_change(go_to, font: raylib.Font, font2: raylib.Font, cursor: int, screen_width: int):
 
     global music, audio, current_song, selected_genre
 
@@ -53,6 +54,7 @@ def song_change(go_to: str, font: raylib.Font, font2: raylib.Font, cursor: int, 
         change_genre(cursor, 0)
         load_state()
         current_song = len(songs) - 1
+
 
     audio = FLAC(songs[current_song])
     music = raylib.LoadMusicStream(songs[current_song].encode())
@@ -133,5 +135,4 @@ selected_genre: int
 genre_names: list[str]
 start = time.perf_counter()
 genres = library.scan_music()
-print("load state took ", time.perf_counter() - start, " seconds")    # raylib.MaximizeWindow()
 songs, current_song, selected_genre, genre_names = load_state()

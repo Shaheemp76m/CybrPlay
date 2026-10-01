@@ -18,6 +18,7 @@ spacing = 5
 gap_btw_tracks = 30 # fps
 render_fps = 60
 folder = "/home/ross/Music"
+supported = ".flac"
 
 total_spacing = no_of_bars * spacing
 

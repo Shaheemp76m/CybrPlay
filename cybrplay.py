@@ -26,7 +26,8 @@ def renderer():
     # raylib.SetConfigFlags(raylib.FLAG_VSYNC_HINT)
     raylib.SetConfigFlags(raylib.FLAG_WINDOW_RESIZABLE)
     raylib.SetConfigFlags(raylib.FLAG_WINDOW_TRANSPARENT)
-    #FIX: no class name issue
+    start = time.perf_counter()
+    raylib.InitWindow(700, 480,  b"cybrplay")
     print("init window took ", time.perf_counter() - start, " seconds")    # raylib.MaximizeWindow()
     raylib.SetAudioStreamBufferSizeDefault(4096)
     print("audio buffer set took ", time.perf_counter() - start, " seconds")    # raylib.MaximizeWindow()
@@ -48,6 +49,7 @@ def renderer():
     ismenu = False
     cursor = player.selected_genre
     go_to: str = ""
+    bars: list[int] = [0] * no_of_bars
 
     while not raylib.WindowShouldClose():
         update_screen()
@@ -60,7 +62,7 @@ def renderer():
 
         # print("init:", raylib.GetScreenWidth(), raylib.GetScreenHeight())
 
-        if waiting_for_next == False:
+        if not waiting_for_next:
             raylib.UpdateMusicStream(player.music)  # pyright: ignore[reportUnknownMemberType]
             go_to = "next"
         else:
@@ -117,7 +119,7 @@ def renderer():
                 waiting_for_next, fading_in = player.next_song()
 
 
-        bars: list[int] = cava.read_frame(visualiser)
+        bars = cava.read_latest_frame(visualiser, bars)
 
         raylib.BeginDrawing()
         raylib.ClearBackground(raylib.BLANK)  # pyright: ignore[reportUnknownMemberType]
@@ -131,6 +133,7 @@ def renderer():
         fading_in, fading_in_frames = ui_render.song_and_metadata(
             waiting_for_next, fading_in_frames, fading_in, progress, font, font2, info, title, info_x, song_x, gap_frames, screen_width)
         raylib.EndDrawing()
+    cava.stop(visualiser)
     raylib.CloseAudioDevice()
     raylib.UnloadFont(font)  # pyright: ignore[reportUnknownMemberType]
     raylib.UnloadFont(font2)  # pyright: ignore[reportUnknownMemberType]
