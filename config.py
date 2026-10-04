@@ -1,24 +1,46 @@
 import json
+import os
+from pathlib import Path
 from hextotuple import hextotuple
 
-with open("/home/ross/.config/hypr/colors.json") as f: colors = json.load(f)
-# colors
-bottom_color = hextotuple(colors["accent2"], 255)
-middle_color = hextotuple(colors["accent1"], 255)
-top_color = hextotuple(colors["accent3"], 255)
-ui_color = hextotuple(colors["accent1"], 255)
+DEFAULT_COLORS = {
+    "accent1": "#00f0ff",
+    "accent2": "#7000ff",
+    "accent3": "#ff007f",
+}
 
-# 
+colors = DEFAULT_COLORS.copy()
+hypr_colors_path = Path.home() / ".config" / "hypr" / "colors.json"
+if hypr_colors_path.is_file():
+    try:
+        with open(hypr_colors_path, "r", encoding="utf-8") as f:
+            loaded_colors = json.load(f)
+            if isinstance(loaded_colors, dict):
+                colors.update(loaded_colors)
+    except Exception:
+        pass
+
+bottom_color = hextotuple(colors.get("accent2", DEFAULT_COLORS["accent2"]), 255)
+middle_color = hextotuple(colors.get("accent1", DEFAULT_COLORS["accent1"]), 255)
+top_color = hextotuple(colors.get("accent3", DEFAULT_COLORS["accent3"]), 255)
+ui_color = hextotuple(colors.get("accent1", DEFAULT_COLORS["accent1"]), 255)
+
 block_height = 10
 no_of_bars = 64
 progress_y = 10
 progress_width = 400
 progress_height = 17
 spacing = 5
-gap_btw_tracks = 30 # fps
+gap_btw_tracks = 30  # fps
 render_fps = 60
-folder = "/home/ross/Music"
-supported = ".flac"
+
+music_dir_env = os.getenv("CYBRPLAY_MUSIC_DIR")
+if music_dir_env and Path(music_dir_env).is_dir():
+    folder = music_dir_env
+else:
+    folder = str(Path.home() / "Music")
+
+supported = (".flac",)
 
 total_spacing = no_of_bars * spacing
 

@@ -56,7 +56,7 @@ pip install -r requirements.txt
 ## 🚀 Running
 
 ```bash
-python renderer.py (until i setup cybrplay.py)
+python cybrplay.py
 ```
 
 Or launch from the included desktop entry.
@@ -68,10 +68,15 @@ Or launch from the included desktop entry.
 ```
 cybrplay/
 ├── assets/
-├── music.py
 ├── cava.py
+├── config.py
+├── cybrplay.py
+├── library.py
+├── menu.py
+├── player.py
 ├── renderer.py
-├── cybrplay.py (working on it)
+├── ui_render.py
+├── visualiser_render.py
 ├── requirements.txt
 └── README.md
 ```
