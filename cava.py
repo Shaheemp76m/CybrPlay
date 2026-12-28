@@ -1,6 +1,7 @@
 import os
 from dataclasses import dataclass, field
 from subprocess import PIPE, Popen, TimeoutExpired
+from pathlib import Path
 
 
 @dataclass
@@ -11,8 +12,9 @@ class CavaProcess:
 
 
 def start() -> CavaProcess:
+    config_path = Path(__file__).with_name("cava.conf")
     process = Popen(
-        ["cava"],
+        ["cava", "-p", str(config_path)],
         stdout=PIPE,
         bufsize=0,
     )

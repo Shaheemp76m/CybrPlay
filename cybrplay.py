@@ -8,8 +8,8 @@ import player
 from config import *
 import cava
 
-screen_width: int = 700
-screen_height: int = 480
+screen_width: int = 1254
+screen_height: int = 739
 
 
 def update_layout(font: raylib.Font, font2: raylib.Font, title: bytes, info: bytes) -> tuple[int, float, float]:
@@ -32,7 +32,7 @@ def renderer() -> None:
 
     raylib.SetConfigFlags(
         raylib.FLAG_WINDOW_RESIZABLE
-        | raylib.FLAG_WINDOW_TRANSPARENT
+        #| raylib.FLAG_WINDOW_TRANSPARENT
         #| raylib.FLAG_VSYNC_HINT
     )
     raylib.InitWindow(700, 480, b"cybrplay")
