@@ -284,7 +284,8 @@ class TelegramAudioStream:
         self.eof = False
         self.error: str | None = None
         self._stop_event = threading.Event()
-        self._pcm_queue: queue.Queue[bytes] = queue.Queue(maxsize=64)
+        self._pcm_queue: queue.Queue[bytes] = queue.Queue(maxsize=256)
+        self._started = False
 
         cache_dir = Path(tg_cache_dir)
         cache_dir.mkdir(parents=True, exist_ok=True)
@@ -328,7 +329,7 @@ class TelegramAudioStream:
                     self.error = "Track message not found"
                     return
 
-                for chunk in client.iter_download(message.document, chunk_size=65536):
+                for chunk in client.iter_download(message.document, chunk_size=524288):
                     if self._stop_event.is_set():
                         return
                     cache_file.write(chunk)
@@ -383,6 +384,10 @@ class TelegramAudioStream:
                 continue
 
     def read_chunk(self) -> bytes | None:
+        if not self._started:
+            if not self.eof and self._pcm_queue.qsize() < 8:
+                return None
+            self._started = True
         try:
             return self._pcm_queue.get_nowait()
         except queue.Empty:

@@ -51,6 +51,10 @@ def _load_track(track_id: str) -> tuple[bytes, bytes]:
         album_text = meta["album"]
         artist_text = meta["artist"]
         cached_path = tg_source.get_cached_path(track_id)
+        if songs and len(songs) > 1:
+            next_id = songs[(current_song + 1) % len(songs)]
+            if not tg_source.get_cached_path(next_id):
+                tg_source.prefetch_track(next_id)
         if cached_path:
             music = raylib.LoadMusicStream(cached_path.encode())
             raylib.PlayMusicStream(music)  # pyright: ignore[reportUnknownMemberType]
