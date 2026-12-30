@@ -35,8 +35,10 @@ gap_btw_tracks = 30  # fps
 render_fps = 90
 info_font_size = 40
 title_font_size = 80
+subtitle_font_size = 28
 info_y = 50
 title_y = info_y + info_font_size + 3
+subtitle_y = title_y + title_font_size + 14
 
 music_dir_env = os.getenv("CYBRPLAY_MUSIC_DIR")
 if music_dir_env and Path(music_dir_env).is_dir():

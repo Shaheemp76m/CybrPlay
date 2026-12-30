@@ -48,11 +48,13 @@ def renderer() -> None:
         font = raylib.LoadFontEx(str(regular_font_path).encode(), info_font_size, ffi.NULL, 0)
         font2 = raylib.LoadFontEx(str(bold_font_path).encode(), title_font_size, ffi.NULL, 0)
         font3 = raylib.LoadFontEx(str(regular_font_path).encode(), 40, ffi.NULL, 0)
+        font4 = raylib.LoadFontEx(str(regular_font_path).encode(), subtitle_font_size, ffi.NULL, 0)
         has_custom_fonts = True
     else:
         font = raylib.GetFontDefault()
         font2 = raylib.GetFontDefault()
         font3 = raylib.GetFontDefault()
+        font4 = raylib.GetFontDefault()
         has_custom_fonts = False
 
     raylib.SetTargetFPS(render_fps)
@@ -169,8 +171,9 @@ def renderer() -> None:
                 bar_width, song_x, info_x = update_layout(font, font2, title, info)
 
             visualiser_render.render_visualiser(bars, screen_height, bar_width)
+            subtitle = player.get_current_subtitle()
             fading_in, fading_in_frames = ui_render.song_and_metadata(
-                waiting_for_next, fading_in_frames, fading_in, font, font2, info, title, info_x, song_x, gap_frames
+                waiting_for_next, fading_in_frames, fading_in, font, font2, font4, info, title, subtitle, info_x, song_x, gap_frames, screen_width
             )
             raylib.EndDrawing()
     finally:
@@ -182,6 +185,7 @@ def renderer() -> None:
             raylib.UnloadFont(font)  # pyright: ignore[reportUnknownMemberType]
             raylib.UnloadFont(font2)  # pyright: ignore[reportUnknownMemberType]
             raylib.UnloadFont(font3)  # pyright: ignore[reportUnknownMemberType]
+            raylib.UnloadFont(font4)  # pyright: ignore[reportUnknownMemberType]
         raylib.CloseWindow()
         mpris.shutdown()
         tg_source.shutdown()

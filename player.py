@@ -4,6 +4,7 @@ import json
 from pathlib import Path
 import mutagen
 import library
+import lyrics
 import tg_source
 from config import *
 
@@ -14,6 +15,9 @@ tg_stream = None
 stream_frames_played: int = 0
 stream_duration: float = 0.0
 is_paused: bool = False
+current_lyrics: list[tuple[float, str]] = []
+_cached_lyric_str: str = ""
+_cached_lyric_bytes: bytes = b""
 
 def stop_current_music() -> None:
     global music, audio_stream, tg_stream, stream_frames_played, stream_duration, is_paused
@@ -39,12 +43,20 @@ def stop_current_music() -> None:
     stream_frames_played = 0
     stream_duration = 0.0
     is_paused = False
+    global current_lyrics, _cached_lyric_str, _cached_lyric_bytes
+    current_lyrics = []
+    _cached_lyric_str = ""
+    _cached_lyric_bytes = b""
 
 def _load_track(track_id: str) -> tuple[bytes, bytes]:
     """Resolve metadata and start streaming a local or Telegram track."""
     global music, audio, audio_stream, tg_stream, stream_frames_played, stream_duration, is_paused
+    global current_lyrics, _cached_lyric_str, _cached_lyric_bytes
 
     is_paused = False
+    current_lyrics = []
+    _cached_lyric_str = ""
+    _cached_lyric_bytes = b""
     if track_id.startswith("tg:"):
         meta = tg_source.get_track_metadata(track_id)
         title_text = meta["title"]
@@ -57,6 +69,7 @@ def _load_track(track_id: str) -> tuple[bytes, bytes]:
             if not tg_source.get_cached_path(next_id):
                 next_prefetch = next_id
         if cached_path:
+            current_lyrics = lyrics.extract_from_file(cached_path)
             music = raylib.LoadMusicStream(cached_path.encode())
             raylib.PlayMusicStream(music)  # pyright: ignore[reportUnknownMemberType]
             if next_prefetch:
@@ -73,6 +86,7 @@ def _load_track(track_id: str) -> tuple[bytes, bytes]:
         local_path = track_id
         try:
             audio = mutagen.File(local_path, easy=True)
+            current_lyrics = lyrics.extract_from_audio(audio)
             title_text = str(audio.get("title", [Path(local_path).stem])[0]) if audio else Path(local_path).stem
             album_text = str(audio.get("album", ["Unknown Album"])[0]) if audio else "Unknown Album"
             artist_text = str(audio.get("artist", ["Unknown Artist"])[0]) if audio else "Unknown Artist"
@@ -89,17 +103,39 @@ def _load_track(track_id: str) -> tuple[bytes, bytes]:
 
 def update_playback() -> None:
     """Pump the active music stream or live Telegram PCM stream."""
-    global stream_frames_played
+    global stream_frames_played, current_lyrics
     if music is not None:
         raylib.UpdateMusicStream(music)  # pyright: ignore[reportUnknownMemberType]
-    elif audio_stream is not None and tg_stream is not None and not is_paused:
-        while raylib.IsAudioStreamProcessed(audio_stream):
-            chunk = tg_stream.read_chunk()
-            if not chunk:
-                break
-            frames = len(chunk) // 4
-            raylib.UpdateAudioStream(audio_stream, ffi.from_buffer(chunk), frames)
-            stream_frames_played += frames
+    elif audio_stream is not None and tg_stream is not None:
+        if not current_lyrics and tg_stream.lyrics:
+            current_lyrics = tg_stream.lyrics
+        if not is_paused:
+            while raylib.IsAudioStreamProcessed(audio_stream):
+                chunk = tg_stream.read_chunk()
+                if not chunk:
+                    break
+                frames = len(chunk) // 4
+                raylib.UpdateAudioStream(audio_stream, ffi.from_buffer(chunk), frames)
+                stream_frames_played += frames
+
+
+def get_current_subtitle() -> bytes:
+    """Return the active synced lyric line encoded as UTF-8 bytes."""
+    global _cached_lyric_str, _cached_lyric_bytes
+    if not current_lyrics:
+        return b""
+    if audio_stream is not None and tg_stream is not None:
+        played_sec = stream_frames_played / 44100.0
+    elif music is not None:
+        played_sec = float(raylib.GetMusicTimePlayed(music))  # pyright: ignore[reportUnknownMemberType]
+    else:
+        return b""
+
+    line = lyrics.current_line(current_lyrics, played_sec)
+    if line != _cached_lyric_str:
+        _cached_lyric_str = line
+        _cached_lyric_bytes = line.encode("utf-8", errors="replace") if line else b""
+    return _cached_lyric_bytes
 
 
 def pause_playback() -> None:

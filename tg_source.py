@@ -13,6 +13,7 @@ from typing import Any
 
 import mutagen
 
+import lyrics
 from config import supported, tg_api_hash, tg_api_id, tg_cache_dir, tg_cache_max_mb, tg_channel
 
 CACHE_PATH = Path(__file__).parent / "tg_songs.json"
@@ -401,6 +402,9 @@ class TelegramAudioStream:
         self._pcm_queue: queue.Queue[bytes] = queue.Queue(maxsize=128)
         self._started = False
         self._on_download_complete = on_download_complete
+        self.lyrics: list[tuple[float, str]] = []
+        self._lyrics_checked = False
+        self._header_buf = bytearray()
 
         cache_dir = Path(tg_cache_dir)
         cache_dir.mkdir(parents=True, exist_ok=True)
@@ -446,6 +450,16 @@ class TelegramAudioStream:
                 async for chunk in client.iter_download(message.document, chunk_size=524288):
                     if self._stop_event.is_set():
                         return
+                    if not self._lyrics_checked:
+                        self._header_buf.extend(chunk)
+                        parsed = lyrics.extract_from_bytes(bytes(self._header_buf), self.ext)
+                        if parsed:
+                            self.lyrics = parsed
+                            self._lyrics_checked = True
+                            self._header_buf.clear()
+                        elif len(self._header_buf) >= 1024 * 1024:
+                            self._lyrics_checked = True
+                            self._header_buf.clear()
                     cache_file.write(chunk)
                     if self._ffmpeg.stdin is not None:
                         self._ffmpeg.stdin.write(chunk)
