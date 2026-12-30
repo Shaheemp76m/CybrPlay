@@ -136,14 +136,14 @@ def renderer() -> None:
             raylib.BeginDrawing()
             raylib.ClearBackground((40, 40, 40, 255))  # matches kitty #282828; Hyprland applies 0.95 opacity
 
-            progress, waiting_for_next, go_to = player.song_progress(waiting_for_next, go_to)
+            _, waiting_for_next, go_to = player.song_progress(waiting_for_next, go_to)
 
             if raylib.IsWindowResized():
                 bar_width, song_x, info_x = update_layout(font, font2, title, info)
 
             visualiser_render.render_visualiser(bars, screen_height, bar_width)
             fading_in, fading_in_frames = ui_render.song_and_metadata(
-                waiting_for_next, fading_in_frames, fading_in, progress, font, font2, info, title, info_x, song_x, gap_frames, screen_width
+                waiting_for_next, fading_in_frames, fading_in, font, font2, info, title, info_x, song_x, gap_frames
             )
             raylib.EndDrawing()
     finally:
