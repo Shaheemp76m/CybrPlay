@@ -32,7 +32,7 @@ def renderer() -> None:
 
     raylib.SetConfigFlags(
         raylib.FLAG_WINDOW_RESIZABLE
-        | raylib.FLAG_WINDOW_TRANSPARENT
+        #| raylib.FLAG_WINDOW_TRANSPARENT
         #| raylib.FLAG_VSYNC_HINT
     )
     raylib.InitWindow(700, 480, b"cybrplay")
@@ -135,7 +135,7 @@ def renderer() -> None:
                     bars[i] += (target - bars[i]) * 0.35
 
             raylib.BeginDrawing()
-            raylib.ClearBackground((40, 40, 40, 242))  # matches kitty (#282828, 0.95 opacity)
+            raylib.ClearBackground((40, 40, 40, 255))  # matches kitty #282828; Hyprland applies 0.95 opacity
 
             progress, waiting_for_next, go_to = player.song_progress(waiting_for_next, go_to)
 
