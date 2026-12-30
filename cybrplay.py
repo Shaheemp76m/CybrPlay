@@ -14,8 +14,8 @@ screen_height: int = 739
 
 def update_layout(font: raylib.Font, font2: raylib.Font, title: bytes, info: bytes) -> tuple[int, float, float]:
     bar_width = (screen_width - total_spacing) // no_of_bars
-    song_width = raylib.MeasureTextEx(font2, title, 50, 1)  # pyright: ignore[reportUnknownMemberType]
-    info_width = raylib.MeasureTextEx(font, info, 20, 1)  # pyright: ignore[reportUnknownMemberType]
+    song_width = raylib.MeasureTextEx(font2, title, title_font_size, 1)  # pyright: ignore[reportUnknownMemberType]
+    info_width = raylib.MeasureTextEx(font, info, info_font_size, 1)  # pyright: ignore[reportUnknownMemberType]
     song_x = (screen_width - song_width.x) / 2
     info_x = (screen_width - info_width.x) / 2
     return bar_width, song_x, info_x
@@ -43,8 +43,8 @@ def renderer() -> None:
     bold_font_path = Path("/usr/share/fonts/TTF/JetBrainsMono-Bold.ttf")
 
     if regular_font_path.is_file() and bold_font_path.is_file():
-        font = raylib.LoadFontEx(str(regular_font_path).encode(), 20, ffi.NULL, 0)
-        font2 = raylib.LoadFontEx(str(bold_font_path).encode(), 50, ffi.NULL, 0)
+        font = raylib.LoadFontEx(str(regular_font_path).encode(), info_font_size, ffi.NULL, 0)
+        font2 = raylib.LoadFontEx(str(bold_font_path).encode(), title_font_size, ffi.NULL, 0)
         font3 = raylib.LoadFontEx(str(regular_font_path).encode(), 40, ffi.NULL, 0)
         has_custom_fonts = True
     else:

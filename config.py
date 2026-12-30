@@ -4,9 +4,9 @@ from pathlib import Path
 from hextotuple import hextotuple
 
 DEFAULT_COLORS = {
-    "accent1": "#00f0ff",
-    "accent2": "#7000ff",
-    "accent3": "#ff007f",
+    "accent1": "#a89984",
+    "accent2": "#ebdbb2",
+    "accent3": "#ebdbb2",
 }
 
 colors = DEFAULT_COLORS.copy()
@@ -31,8 +31,12 @@ progress_y = 10
 progress_width = 400
 progress_height = 17
 spacing = 5
-gap_btw_tracks = 30  # fps
-render_fps = 60
+gap_btw_tracks = 90  # fps
+render_fps = 90
+info_font_size = 20
+title_font_size = 50
+info_y = 37
+title_y = info_y + info_font_size + 3
 
 music_dir_env = os.getenv("CYBRPLAY_MUSIC_DIR")
 if music_dir_env and Path(music_dir_env).is_dir():

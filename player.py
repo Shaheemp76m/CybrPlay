@@ -23,8 +23,8 @@ def start_playing(font: raylib.Font, font2: raylib.Font, screen_width: int):
     if not songs or current_song >= len(songs):
         title = b"No FLAC songs found"
         info = b"Add .flac files to Music folder"
-        song_width = raylib.MeasureTextEx(font2, title, 50, 1)  # pyright: ignore[reportUnknownMemberType]
-        info_width = raylib.MeasureTextEx(font, info, 20, 1)  # pyright: ignore[reportUnknownMemberType]
+        song_width = raylib.MeasureTextEx(font2, title, title_font_size, 1)  # pyright: ignore[reportUnknownMemberType]
+        info_width = raylib.MeasureTextEx(font, info, info_font_size, 1)  # pyright: ignore[reportUnknownMemberType]
         song_x = (screen_width - song_width.x) / 2
         info_x = (screen_width - info_width.x) / 2
         return False, 0, title, info, song_x, info_x
@@ -47,8 +47,8 @@ def start_playing(font: raylib.Font, font2: raylib.Font, screen_width: int):
     fading_in_frames = 0
     title: bytes = title_text.encode()
     info: bytes = f"{album_text} - {artist_text}".encode()
-    song_width = raylib.MeasureTextEx(font2, title, 50, 1)  # pyright: ignore[reportUnknownMemberType]
-    info_width = raylib.MeasureTextEx(font, info, 20, 1)  # pyright: ignore[reportUnknownMemberType]
+    song_width = raylib.MeasureTextEx(font2, title, title_font_size, 1)  # pyright: ignore[reportUnknownMemberType]
+    info_width = raylib.MeasureTextEx(font, info, info_font_size, 1)  # pyright: ignore[reportUnknownMemberType]
     song_x = (screen_width - song_width.x) / 2
     info_x = (screen_width - info_width.x) / 2
     return fading_in, fading_in_frames, title, info, song_x, info_x
@@ -110,8 +110,8 @@ def song_change(go_to: str, font: raylib.Font, font2: raylib.Font, cursor: int, 
     fading_in_frames = 0
     title = title_text.encode()
     info = f"{album_text} - {artist_text}".encode()
-    song_width = raylib.MeasureTextEx(font2, title, 50, 1)  # pyright: ignore[reportUnknownMemberType]
-    info_width = raylib.MeasureTextEx(font, info, 20, 1)  # pyright: ignore[reportUnknownMemberType]
+    song_width = raylib.MeasureTextEx(font2, title, title_font_size, 1)  # pyright: ignore[reportUnknownMemberType]
+    info_width = raylib.MeasureTextEx(font, info, info_font_size, 1)  # pyright: ignore[reportUnknownMemberType]
     song_x = (screen_width - song_width.x) / 2
     info_x = (screen_width - info_width.x) / 2
     return fading_in, fading_in_frames, title, info, song_x, info_x, cursor
