@@ -8,6 +8,7 @@ import player
 from config import *
 import cava
 import tg_source
+import mpris
 
 screen_width: int = 1254
 screen_height: int = 739
@@ -57,10 +58,12 @@ def renderer() -> None:
     raylib.SetTargetFPS(render_fps)
 
     visualiser = cava.start()
+    mpris.start()
     waiting_for_next = False
     gap_frames = 0
 
     paused = False
+    should_quit = False
     starting: bool = True
     ismenu = False
     cursor = player.selected_genre
@@ -69,11 +72,12 @@ def renderer() -> None:
     bars: list[float] = [0.0] * no_of_bars
 
     try:
-        while not raylib.WindowShouldClose():
+        while not should_quit and not raylib.WindowShouldClose():
             update_screen()
             if starting:
                 fading_in, fading_in_frames, title, info, song_x, info_x = player.start_playing(font, font2, screen_width)
                 bar_width, song_x, info_x = update_layout(font, font2, title, info)
+                mpris.update_state(paused, title, info)
                 starting = False
 
             if not waiting_for_next:
@@ -87,6 +91,7 @@ def renderer() -> None:
                         fading_in, fading_in_frames, title, info, song_x, info_x, cursor = player.song_change(
                             go_to, font, font2, cursor, screen_width
                         )
+                        mpris.update_state(paused, title, info)
                         waiting_for_next = False
                         gap_frames = 0
                 else:
@@ -118,6 +123,7 @@ def renderer() -> None:
 
                 if raylib.IsKeyPressed(raylib.KEY_SPACE):
                     paused = player.pause(paused)
+                    mpris.update_state(paused, title, info)
 
                 if raylib.IsKeyPressed(raylib.KEY_LEFT):
                     if player.current_song != 0:
@@ -125,6 +131,25 @@ def renderer() -> None:
                     else:
                         go_to = "prevalbum"
                     waiting_for_next, fading_in = player.next_song()
+
+            for cmd in mpris.poll_commands():
+                if cmd == "play_pause":
+                    paused = player.pause(paused)
+                    mpris.update_state(paused, title, info)
+                elif cmd == "play" and paused:
+                    paused = player.pause(paused)
+                    mpris.update_state(paused, title, info)
+                elif cmd == "pause" and not paused:
+                    paused = player.pause(paused)
+                    mpris.update_state(paused, title, info)
+                elif cmd == "next" and not ismenu:
+                    go_to = "nextalbum" if (player.songs and player.current_song == len(player.songs) - 1) else "next"
+                    waiting_for_next, fading_in = player.next_song()
+                elif cmd == "previous" and not ismenu:
+                    go_to = "prev" if player.current_song != 0 else "prevalbum"
+                    waiting_for_next, fading_in = player.next_song()
+                elif cmd == "quit":
+                    should_quit = True
 
             target_bars = cava.read_latest_frame(visualiser, target_bars)
             if len(bars) != len(target_bars):
@@ -156,6 +181,7 @@ def renderer() -> None:
             raylib.UnloadFont(font2)  # pyright: ignore[reportUnknownMemberType]
             raylib.UnloadFont(font3)  # pyright: ignore[reportUnknownMemberType]
         raylib.CloseWindow()
+        mpris.shutdown()
         tg_source.shutdown()
         player.save_state()
 
