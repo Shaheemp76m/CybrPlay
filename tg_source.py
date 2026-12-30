@@ -109,11 +109,18 @@ def _extract_audio_info(message: Any) -> dict[str, Any] | None:
 
 
 def _group_tracks(tracks: dict[str, dict[str, Any]]) -> dict[str, list[str]]:
-    """Group indexed Telegram tracks into the same genre mapping as library.py."""
+    """Group indexed Telegram tracks by artist (or real album) like library.py."""
+    channel_name = str(tg_channel).lstrip("@") or "Telegram"
     genres: dict[str, list[str]] = {}
     for track_id, entry in tracks.items():
-        album = entry.get("album", "Telegram") or "Telegram"
-        genres.setdefault(album, []).append(track_id)
+        album = str(entry.get("album", "")).strip()
+        artist = str(entry.get("artist", "")).strip()
+        group_source = album if album and album not in (channel_name, "Telegram") else artist
+        names = [name.strip() for name in group_source.split(",") if name.strip()]
+        if not names:
+            names = ["Unknown Artist"]
+        for name in names:
+            genres.setdefault(name, []).append(track_id)
 
     singles = [tid for tids in genres.values() if len(tids) == 1 for tid in tids]
     for genre, tids in list(genres.items()):
