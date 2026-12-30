@@ -38,7 +38,7 @@ def renderer() -> None:
         #| raylib.FLAG_VSYNC_HINT
     )
     raylib.InitWindow(700, 480, b"cybrplay")
-    raylib.SetAudioStreamBufferSizeDefault(4096)
+    raylib.SetAudioStreamBufferSizeDefault(8192)
     raylib.InitAudioDevice()
 
     regular_font_path = Path("/usr/share/fonts/TTF/JetBrainsMono-Regular.ttf")

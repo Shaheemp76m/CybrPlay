@@ -51,17 +51,21 @@ def _load_track(track_id: str) -> tuple[bytes, bytes]:
         album_text = meta["album"]
         artist_text = meta["artist"]
         cached_path = tg_source.get_cached_path(track_id)
+        next_prefetch = None
         if songs and len(songs) > 1:
             next_id = songs[(current_song + 1) % len(songs)]
             if not tg_source.get_cached_path(next_id):
-                tg_source.prefetch_track(next_id)
+                next_prefetch = next_id
         if cached_path:
             music = raylib.LoadMusicStream(cached_path.encode())
             raylib.PlayMusicStream(music)  # pyright: ignore[reportUnknownMemberType]
+            if next_prefetch:
+                tg_source.prefetch_track(next_prefetch)
         else:
             stream_frames_played = 0
             stream_duration = float(meta.get("duration", 0) or 0)
-            tg_stream = tg_source.TelegramAudioStream(track_id)
+            on_done = (lambda nid=next_prefetch: tg_source.prefetch_track(nid)) if next_prefetch else None
+            tg_stream = tg_source.TelegramAudioStream(track_id, on_download_complete=on_done)
             audio_stream = raylib.LoadAudioStream(44100, 16, 2)
             raylib.PlayAudioStream(audio_stream)
         return title_text.encode(), f"{album_text} - {artist_text}".encode()

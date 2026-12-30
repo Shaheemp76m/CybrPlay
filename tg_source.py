@@ -341,10 +341,10 @@ class TelegramAudioStream:
     SAMPLE_RATE = 44100
     CHANNELS = 2
     SAMPLE_BYTES = 2
-    BUFFER_FRAMES = 4096
+    BUFFER_FRAMES = 8192
     CHUNK_BYTES = BUFFER_FRAMES * CHANNELS * SAMPLE_BYTES
 
-    def __init__(self, track_id: str) -> None:
+    def __init__(self, track_id: str, on_download_complete: Any = None) -> None:
         global _tracks_index
         if not _tracks_index:
             _, _tracks_index = _load_index()
@@ -358,8 +358,9 @@ class TelegramAudioStream:
         self.eof = False
         self.error: str | None = None
         self._stop_event = threading.Event()
-        self._pcm_queue: queue.Queue[bytes] = queue.Queue(maxsize=256)
+        self._pcm_queue: queue.Queue[bytes] = queue.Queue(maxsize=128)
         self._started = False
+        self._on_download_complete = on_download_complete
 
         cache_dir = Path(tg_cache_dir)
         cache_dir.mkdir(parents=True, exist_ok=True)
@@ -425,6 +426,8 @@ class TelegramAudioStream:
                     pass
             if completed and self._part.is_file() and self._part.stat().st_size > 0:
                 self._part.replace(self._dest)
+                if self._on_download_complete is not None:
+                    self._on_download_complete()
             elif self._part.is_file():
                 self._part.unlink(missing_ok=True)
 
@@ -460,12 +463,14 @@ class TelegramAudioStream:
 
     def read_chunk(self) -> bytes | None:
         if not self._started:
-            if not self.eof and self._pcm_queue.qsize() < 8:
+            if not self.eof and self._pcm_queue.qsize() < 4:
                 return None
             self._started = True
         try:
             return self._pcm_queue.get_nowait()
         except queue.Empty:
+            if not self.eof:
+                self._started = False
             return None
 
     def empty(self) -> bool:
