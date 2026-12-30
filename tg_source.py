@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import io
 import json
 import mimetypes
@@ -18,6 +19,12 @@ SESSION_PATH = Path(__file__).parent / "cybrplay_tg"
 
 _download_lock = threading.Lock()
 _tracks_index: dict[str, dict[str, Any]] = {}
+
+_client_lock = threading.Lock()
+_loop: asyncio.AbstractEventLoop | None = None
+_loop_thread: threading.Thread | None = None
+_client: Any = None
+_entity_cache: Any = None
 
 
 def _load_index() -> tuple[str, dict[str, dict[str, Any]]]:
@@ -53,18 +60,80 @@ def _parse_channel(value: str | int) -> str | int:
     return stripped
 
 
-def _create_client() -> Any:
-    """Create a Telethon TelegramClient using configured API credentials."""
+def _ensure_loop() -> asyncio.AbstractEventLoop:
+    """Start the single dedicated asyncio event-loop thread if not running."""
+    global _loop, _loop_thread
+    with _client_lock:
+        if _loop is not None and _loop.is_running():
+            return _loop
+
+        ready = threading.Event()
+        new_loop = asyncio.new_event_loop()
+
+        def _runner() -> None:
+            asyncio.set_event_loop(new_loop)
+            ready.set()
+            new_loop.run_forever()
+
+        _loop = new_loop
+        _loop_thread = threading.Thread(target=_runner, daemon=True)
+        _loop_thread.start()
+        ready.wait()
+        return new_loop
+
+
+async def _get_client_and_entity() -> tuple[Any, Any]:
+    """Return the shared connected TelegramClient and resolved channel entity."""
+    global _client, _entity_cache
     if not tg_api_id or not tg_api_hash or not tg_channel:
         raise RuntimeError(
             "Telegram mode requires tg_api_id, tg_api_hash, and tg_channel in config.py "
             "(or CYBRPLAY_TG_API_ID, CYBRPLAY_TG_API_HASH, CYBRPLAY_TG_CHANNEL)."
         )
-    from telethon.sync import TelegramClient
 
-    client = TelegramClient(str(SESSION_PATH), int(tg_api_id), tg_api_hash)
-    client.start()
-    return client
+    if _client is None:
+        from telethon import TelegramClient
+
+        _client = TelegramClient(str(SESSION_PATH), int(tg_api_id), tg_api_hash)
+        await _client.start()
+    elif not _client.is_connected():
+        await _client.connect()
+
+    if _entity_cache is None:
+        _entity_cache = await _client.get_entity(_parse_channel(tg_channel))
+
+    return _client, _entity_cache
+
+
+def _run_coro(coro: Any) -> Any:
+    """Submit a coroutine to the dedicated Telethon loop and wait for its result."""
+    loop = _ensure_loop()
+    future = asyncio.run_coroutine_threadsafe(coro, loop)
+    return future.result()
+
+
+def shutdown() -> None:
+    """Cleanly disconnect the shared TelegramClient and stop its event loop."""
+    global _client, _entity_cache, _loop, _loop_thread
+    if _loop is None or not _loop.is_running():
+        return
+
+    async def _close() -> None:
+        global _client, _entity_cache
+        if _client is not None:
+            await _client.disconnect()
+            _client = None
+        _entity_cache = None
+
+    try:
+        asyncio.run_coroutine_threadsafe(_close(), _loop).result(timeout=2)
+    except Exception:
+        pass
+    _loop.call_soon_threadsafe(_loop.stop)
+    if _loop_thread is not None:
+        _loop_thread.join(timeout=2)
+    _loop = None
+    _loop_thread = None
 
 
 def _extract_audio_info(message: Any) -> dict[str, Any] | None:
@@ -137,8 +206,8 @@ def _read_genre_from_bytes(buf: bytes, ext: str) -> str:
         return ""
 
 
-def _peek_genre(client: Any, message: Any, ext: str) -> str:
-    """Fetch only the audio header (up to 256 KB) to extract the genre tag."""
+async def _peek_genre_async(client: Any, message: Any, ext: str) -> str:
+    """Fetch only the audio header (up to 1 MB) to extract the genre tag."""
     local_path = get_cached_path(f"tg:{message.id}")
     if local_path:
         return _read_genre_from_file(Path(local_path))
@@ -149,11 +218,13 @@ def _peek_genre(client: Any, message: Any, ext: str) -> str:
 
     buf = bytearray()
     try:
-        for idx, chunk in enumerate(client.iter_download(doc, chunk_size=65536)):
+        idx = 0
+        async for chunk in client.iter_download(doc, chunk_size=65536):
             buf.extend(chunk)
             genre = _read_genre_from_bytes(bytes(buf), ext)
             if genre or idx >= 15:
                 return genre
+            idx += 1
     except Exception:
         pass
     return ""
@@ -193,7 +264,6 @@ def scan_channel() -> dict[str, list[str]]:
 
     max_id = max((int(t["msg_id"]) for t in cached_tracks.values()), default=0)
 
-    # First, fill genre from any tracks already cached locally
     for track_id, entry in cached_tracks.items():
         if "genre" not in entry:
             local_path = get_cached_path(track_id)
@@ -202,27 +272,31 @@ def scan_channel() -> dict[str, list[str]]:
 
     missing_ids = [int(entry["msg_id"]) for entry in cached_tracks.values() if "genre" not in entry]
 
-    try:
-        with _create_client() as client:
-            entity = client.get_entity(_parse_channel(tg_channel))
-            for message in client.iter_messages(entity, min_id=max_id):
-                info = _extract_audio_info(message)
-                if info is not None:
-                    info["genre"] = _peek_genre(client, message, info["ext"])
-                    cached_tracks[f"tg:{message.id}"] = info
+    async def _scan() -> None:
+        client, entity = await _get_client_and_entity()
+        async for message in client.iter_messages(entity, min_id=max_id):
+            info = _extract_audio_info(message)
+            if info is not None:
+                info["genre"] = await _peek_genre_async(client, message, info["ext"])
+                cached_tracks[f"tg:{message.id}"] = info
 
-            if missing_ids:
-                print(f"Scanning genre tags for {len(missing_ids)} Telegram tracks...")
-                for i in range(0, len(missing_ids), 50):
-                    batch = missing_ids[i : i + 50]
-                    messages = client.get_messages(entity, ids=batch)
-                    for msg in messages:
-                        if msg is None:
-                            continue
-                        tid = f"tg:{msg.id}"
-                        if tid in cached_tracks:
-                            cached_tracks[tid]["genre"] = _peek_genre(client, msg, cached_tracks[tid]["ext"])
-                    _save_index(channel_key, cached_tracks)
+        if missing_ids:
+            print(f"Scanning genre tags for {len(missing_ids)} Telegram tracks...")
+            for i in range(0, len(missing_ids), 50):
+                batch = missing_ids[i : i + 50]
+                messages = await client.get_messages(entity, ids=batch)
+                for msg in messages:
+                    if msg is None:
+                        continue
+                    tid = f"tg:{msg.id}"
+                    if tid in cached_tracks:
+                        cached_tracks[tid]["genre"] = await _peek_genre_async(
+                            client, msg, cached_tracks[tid]["ext"]
+                        )
+                _save_index(channel_key, cached_tracks)
+
+    try:
+        _run_coro(_scan())
     except Exception as exc:
         print(f"Telegram scan failed: {exc}")
 
@@ -314,30 +388,31 @@ class TelegramAudioStream:
             bufsize=0,
         )
 
-        self._feed_thread = threading.Thread(target=self._feed_telegram, daemon=True)
+        self._feed_future = asyncio.run_coroutine_threadsafe(self._feed_telegram(), _ensure_loop())
         self._read_thread = threading.Thread(target=self._read_pcm, daemon=True)
-        self._feed_thread.start()
         self._read_thread.start()
 
-    def _feed_telegram(self) -> None:
+    async def _feed_telegram(self) -> None:
         completed = False
         try:
-            with _create_client() as client, open(self._part, "wb") as cache_file:
-                entity = client.get_entity(_parse_channel(tg_channel))
-                message = client.get_messages(entity, ids=self.msg_id)
-                if message is None or getattr(message, "document", None) is None:
-                    self.error = "Track message not found"
-                    return
+            client, entity = await _get_client_and_entity()
+            message = await client.get_messages(entity, ids=self.msg_id)
+            if message is None or getattr(message, "document", None) is None:
+                self.error = "Track message not found"
+                return
 
-                for chunk in client.iter_download(message.document, chunk_size=524288):
+            with open(self._part, "wb") as cache_file:
+                async for chunk in client.iter_download(message.document, chunk_size=524288):
                     if self._stop_event.is_set():
                         return
                     cache_file.write(chunk)
                     if self._ffmpeg.stdin is not None:
                         self._ffmpeg.stdin.write(chunk)
                         self._ffmpeg.stdin.flush()
-                completed = not self._stop_event.is_set()
+            completed = not self._stop_event.is_set()
         except BrokenPipeError:
+            pass
+        except asyncio.CancelledError:
             pass
         except Exception as exc:
             self.error = str(exc)
@@ -398,6 +473,8 @@ class TelegramAudioStream:
 
     def stop(self) -> None:
         self._stop_event.set()
+        if not self._feed_future.done():
+            self._feed_future.cancel()
         if self._ffmpeg.poll() is None:
             self._ffmpeg.terminate()
             try:
@@ -429,17 +506,22 @@ def ensure_downloaded(track_id: str) -> str | None:
             return str(dest)
 
         part = cache_dir / f"{msg_id}{ext}.part"
-        try:
-            with _create_client() as client:
-                entity = client.get_entity(_parse_channel(tg_channel))
-                message = client.get_messages(entity, ids=msg_id)
-                if message is None:
-                    return None
-                downloaded = client.download_media(message, file=str(part))
-                if not downloaded or not Path(downloaded).is_file():
-                    return None
-                Path(downloaded).replace(dest)
+
+        async def _download() -> str | None:
+            client, entity = await _get_client_and_entity()
+            message = await client.get_messages(entity, ids=msg_id)
+            if message is None or getattr(message, "document", None) is None:
+                return None
+            with open(part, "wb") as cache_file:
+                async for chunk in client.iter_download(message.document, chunk_size=524288):
+                    cache_file.write(chunk)
+            if part.is_file() and part.stat().st_size > 0:
+                part.replace(dest)
                 return str(dest)
+            return None
+
+        try:
+            return _run_coro(_download())
         except Exception as exc:
             print(f"Telegram download failed for {track_id}: {exc}")
             if part.is_file():

@@ -7,6 +7,7 @@ import visualiser_render
 import player
 from config import *
 import cava
+import tg_source
 
 screen_width: int = 1254
 screen_height: int = 739
@@ -155,6 +156,7 @@ def renderer() -> None:
             raylib.UnloadFont(font2)  # pyright: ignore[reportUnknownMemberType]
             raylib.UnloadFont(font3)  # pyright: ignore[reportUnknownMemberType]
         raylib.CloseWindow()
+        tg_source.shutdown()
         player.save_state()
 
 
