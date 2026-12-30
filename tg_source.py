@@ -4,6 +4,7 @@ import asyncio
 import io
 import json
 import mimetypes
+import os
 import queue
 import subprocess
 import threading
@@ -12,7 +13,7 @@ from typing import Any
 
 import mutagen
 
-from config import supported, tg_api_hash, tg_api_id, tg_cache_dir, tg_channel
+from config import supported, tg_api_hash, tg_api_id, tg_cache_dir, tg_cache_max_mb, tg_channel
 
 CACHE_PATH = Path(__file__).parent / "tg_songs.json"
 SESSION_PATH = Path(__file__).parent / "cybrplay_tg"
@@ -331,8 +332,47 @@ def get_cached_path(track_id: str) -> str | None:
     ext = str(entry.get("ext", ".mp3"))
     dest = Path(tg_cache_dir) / f"{msg_id}{ext}"
     if dest.is_file() and dest.stat().st_size > 0:
+        try:
+            os.utime(dest, None)
+        except OSError:
+            pass
         return str(dest)
     return None
+
+
+def _enforce_cache_limit(keep: Path | None = None) -> None:
+    """Evict oldest cached Telegram tracks until total size is within tg_cache_max_mb."""
+    cache_dir = Path(tg_cache_dir)
+    if not cache_dir.is_dir():
+        return
+
+    max_bytes = max(0, tg_cache_max_mb) * 1024 * 1024
+    files: list[tuple[float, int, Path]] = []
+    total_bytes = 0
+    for entry in cache_dir.iterdir():
+        if not entry.is_file() or entry.name.endswith(".part"):
+            continue
+        try:
+            stat = entry.stat()
+        except OSError:
+            continue
+        total_bytes += stat.st_size
+        files.append((stat.st_mtime, stat.st_size, entry))
+
+    if total_bytes <= max_bytes:
+        return
+
+    files.sort(key=lambda item: item[0])
+    for _, size, path in files:
+        if total_bytes <= max_bytes:
+            break
+        if keep is not None and path == keep:
+            continue
+        try:
+            path.unlink(missing_ok=True)
+            total_bytes -= size
+        except OSError:
+            pass
 
 
 class TelegramAudioStream:
@@ -425,7 +465,11 @@ class TelegramAudioStream:
                 except Exception:
                     pass
             if completed and self._part.is_file() and self._part.stat().st_size > 0:
-                self._part.replace(self._dest)
+                if tg_cache_max_mb > 0:
+                    self._part.replace(self._dest)
+                    _enforce_cache_limit(keep=self._dest)
+                else:
+                    self._part.unlink(missing_ok=True)
                 if self._on_download_complete is not None:
                     self._on_download_complete()
             elif self._part.is_file():
@@ -529,6 +573,7 @@ def ensure_downloaded(track_id: str) -> str | None:
                     cache_file.write(chunk)
             if part.is_file() and part.stat().st_size > 0:
                 part.replace(dest)
+                _enforce_cache_limit(keep=dest)
                 return str(dest)
             return None
 

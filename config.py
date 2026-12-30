@@ -49,6 +49,7 @@ tg_api_id = os.getenv("CYBRPLAY_TG_API_ID", "")
 tg_api_hash = os.getenv("CYBRPLAY_TG_API_HASH", "")
 tg_channel = os.getenv("CYBRPLAY_TG_CHANNEL", "")
 tg_cache_dir = str(Path.home() / ".cache" / "cybrplay" / "tg")
+tg_cache_max_mb = int(os.getenv("CYBRPLAY_TG_CACHE_MAX_MB", "500"))
 
 supported = (".flac", ".mp3", ".ogg", ".wav")
 
