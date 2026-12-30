@@ -33,9 +33,9 @@ progress_height = 17
 spacing = 5
 gap_btw_tracks = 90  # fps
 render_fps = 90
-info_font_size = 20
-title_font_size = 50
-info_y = 37
+info_font_size = 40
+title_font_size = 80
+info_y = 50
 title_y = info_y + info_font_size + 3
 
 music_dir_env = os.getenv("CYBRPLAY_MUSIC_DIR")
@@ -44,7 +44,13 @@ if music_dir_env and Path(music_dir_env).is_dir():
 else:
     folder = str(Path.home() / "Music")
 
-supported = (".flac",)
+mode = os.getenv("CYBRPLAY_MODE", "normal").strip().lower() or "normal"  # "normal" (or "") or "tg"
+tg_api_id = os.getenv("CYBRPLAY_TG_API_ID", "")
+tg_api_hash = os.getenv("CYBRPLAY_TG_API_HASH", "")
+tg_channel = os.getenv("CYBRPLAY_TG_CHANNEL", "")
+tg_cache_dir = str(Path.home() / ".cache" / "cybrplay" / "tg")
+
+supported = (".flac", ".mp3", ".ogg", ".wav")
 
 total_spacing = no_of_bars * spacing
 

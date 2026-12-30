@@ -1,7 +1,7 @@
 from pathlib import Path
 import json
-from config import folder, supported
-from mutagen.flac import FLAC
+import mutagen
+from config import folder, mode, supported
 
 # Path to the JSON cache file, resolved relative to this module so it works
 # regardless of which directory the app is launched from.
@@ -31,14 +31,17 @@ def _save_cache(cache: dict[str, dict]) -> None:
         pass
 
 
-def _read_flac_tags(file: Path) -> dict[str, str] | None:
-    """Open a FLAC file once and return a dict of its relevant tags.
+def _read_tags(file: Path) -> dict[str, str] | None:
+    """Open an audio file once and return a dict of its relevant tags.
 
     Returns None if the file cannot be read or has no album tag.
     """
     try:
-        audio = FLAC(file)
+        audio = mutagen.File(file, easy=True)
     except Exception:
+        return None
+
+    if audio is None:
         return None
 
     album_list = audio.get("album")
@@ -60,6 +63,11 @@ def scan_music() -> dict[str, list[str]]:
     deleted files cause cache updates; everything else is read from JSON
     directly, making subsequent startups essentially instant.
     """
+    if mode == "tg":
+        import tg_source
+
+        return tg_source.scan_channel()
+
     genres: dict[str, list[str]] = {}
     music_dir = Path(folder)
     if not music_dir.is_dir():
@@ -87,7 +95,7 @@ def scan_music() -> dict[str, list[str]]:
             album = entry.get("album", "")
         else:
             # Cache miss or file changed — read tags from disk
-            tags = _read_flac_tags(file)
+            tags = _read_tags(file)
             if tags is None:
                 continue
             album = tags["album"]

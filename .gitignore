@@ -46,6 +46,9 @@ htmlcov/
 config.local.py
 state.json
 songs.json
+tg_songs.json
+*.session
+*.session-journal
 
 # Screenshots/videos generated while developing (optional)
 screenshots/*.mp4

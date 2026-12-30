@@ -1,9 +1,10 @@
 import raylib
 import json
 from pathlib import Path
+import mutagen
 import library
+import tg_source
 from config import *
-from mutagen.flac import FLAC
 
 music = None
 audio = None
@@ -17,12 +18,47 @@ def stop_current_music() -> None:
             pass
         music = None
 
+def _load_track(track_id: str) -> tuple[bytes, bytes]:
+    """Resolve metadata and start streaming a local or Telegram-cached track."""
+    global music, audio
+
+    if track_id.startswith("tg:"):
+        meta = tg_source.get_track_metadata(track_id)
+        local_path = tg_source.ensure_downloaded(track_id)
+        if songs and len(songs) > 1:
+            next_id = songs[(current_song + 1) % len(songs)]
+            tg_source.prefetch_track(next_id)
+        if not local_path:
+            music = None
+            audio = None
+            return meta["title"].encode(), b"Telegram download failed"
+        title_text = meta["title"]
+        album_text = meta["album"]
+        artist_text = meta["artist"]
+    else:
+        local_path = track_id
+        try:
+            audio = mutagen.File(local_path, easy=True)
+            title_text = str(audio.get("title", [Path(local_path).stem])[0]) if audio else Path(local_path).stem
+            album_text = str(audio.get("album", ["Unknown Album"])[0]) if audio else "Unknown Album"
+            artist_text = str(audio.get("artist", ["Unknown Artist"])[0]) if audio else "Unknown Artist"
+        except Exception:
+            audio = None
+            title_text = Path(local_path).stem
+            album_text = "Unknown Album"
+            artist_text = "Unknown Artist"
+
+    music = raylib.LoadMusicStream(local_path.encode())
+    raylib.PlayMusicStream(music)  # pyright: ignore[reportUnknownMemberType]
+    return title_text.encode(), f"{album_text} - {artist_text}".encode()
+
+
 def start_playing(font: raylib.Font, font2: raylib.Font, screen_width: int):
     global music, audio, current_song
 
     if not songs or current_song >= len(songs):
-        title = b"No FLAC songs found"
-        info = b"Add .flac files to Music folder"
+        title = b"No songs found"
+        info = b"Configure Telegram channel or add music files"
         song_width = raylib.MeasureTextEx(font2, title, title_font_size, 1)  # pyright: ignore[reportUnknownMemberType]
         info_width = raylib.MeasureTextEx(font, info, info_font_size, 1)  # pyright: ignore[reportUnknownMemberType]
         song_x = (screen_width - song_width.x) / 2
@@ -30,23 +66,9 @@ def start_playing(font: raylib.Font, font2: raylib.Font, screen_width: int):
         return False, 0, title, info, song_x, info_x
 
     stop_current_music()
-    try:
-        audio = FLAC(songs[current_song])
-        title_text = audio.get("title", [Path(songs[current_song]).stem])[0]
-        album_text = audio.get("album", ["Unknown Album"])[0]
-        artist_text = audio.get("artist", ["Unknown Artist"])[0]
-    except Exception:
-        audio = None
-        title_text = Path(songs[current_song]).stem
-        album_text = "Unknown Album"
-        artist_text = "Unknown Artist"
-
-    music = raylib.LoadMusicStream(songs[current_song].encode())
-    raylib.PlayMusicStream(music)  # pyright: ignore[reportUnknownMemberType]
     fading_in = True
     fading_in_frames = 0
-    title: bytes = title_text.encode()
-    info: bytes = f"{album_text} - {artist_text}".encode()
+    title, info = _load_track(songs[current_song])
     song_width = raylib.MeasureTextEx(font2, title, title_font_size, 1)  # pyright: ignore[reportUnknownMemberType]
     info_width = raylib.MeasureTextEx(font, info, info_font_size, 1)  # pyright: ignore[reportUnknownMemberType]
     song_x = (screen_width - song_width.x) / 2
@@ -93,23 +115,9 @@ def song_change(go_to: str, font: raylib.Font, font2: raylib.Font, cursor: int, 
         return fading_in, fading_in_frames, title, info, song_x, info_x, cursor
 
     stop_current_music()
-    try:
-        audio = FLAC(songs[current_song])
-        title_text = audio.get("title", [Path(songs[current_song]).stem])[0]
-        album_text = audio.get("album", ["Unknown Album"])[0]
-        artist_text = audio.get("artist", ["Unknown Artist"])[0]
-    except Exception:
-        audio = None
-        title_text = Path(songs[current_song]).stem
-        album_text = "Unknown Album"
-        artist_text = "Unknown Artist"
-
-    music = raylib.LoadMusicStream(songs[current_song].encode())
-    raylib.PlayMusicStream(music)  # pyright: ignore[reportUnknownMemberType]
     fading_in = True
     fading_in_frames = 0
-    title = title_text.encode()
-    info = f"{album_text} - {artist_text}".encode()
+    title, info = _load_track(songs[current_song])
     song_width = raylib.MeasureTextEx(font2, title, title_font_size, 1)  # pyright: ignore[reportUnknownMemberType]
     info_width = raylib.MeasureTextEx(font, info, info_font_size, 1)  # pyright: ignore[reportUnknownMemberType]
     song_x = (screen_width - song_width.x) / 2

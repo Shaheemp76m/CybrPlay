@@ -1,0 +1,207 @@
+from __future__ import annotations
+
+import json
+import mimetypes
+import threading
+from pathlib import Path
+from typing import Any
+
+from config import supported, tg_api_hash, tg_api_id, tg_cache_dir, tg_channel
+
+CACHE_PATH = Path(__file__).parent / "tg_songs.json"
+SESSION_PATH = Path(__file__).parent / "cybrplay_tg"
+
+_download_lock = threading.Lock()
+_tracks_index: dict[str, dict[str, Any]] = {}
+
+
+def _load_index() -> tuple[str, dict[str, dict[str, Any]]]:
+    """Load the cached Telegram track index from disk."""
+    if not CACHE_PATH.is_file():
+        return "", {}
+    try:
+        with open(CACHE_PATH, "r", encoding="utf-8") as f:
+            data = json.load(f)
+            if isinstance(data, dict):
+                return str(data.get("channel", "")), data.get("tracks", {})
+    except Exception:
+        pass
+    return "", {}
+
+
+def _save_index(channel: str, tracks: dict[str, dict[str, Any]]) -> None:
+    """Persist the Telegram track index to disk."""
+    try:
+        with open(CACHE_PATH, "w", encoding="utf-8") as f:
+            json.dump({"channel": channel, "tracks": tracks}, f, indent=4)
+    except Exception:
+        pass
+
+
+def _parse_channel(value: str | int) -> str | int:
+    """Convert numeric channel IDs (e.g. '-100123456') to int for Telethon."""
+    if isinstance(value, int):
+        return value
+    stripped = value.strip()
+    if stripped.lstrip("-").isdigit():
+        return int(stripped)
+    return stripped
+
+
+def _create_client() -> Any:
+    """Create a Telethon TelegramClient using configured API credentials."""
+    if not tg_api_id or not tg_api_hash or not tg_channel:
+        raise RuntimeError(
+            "Telegram mode requires tg_api_id, tg_api_hash, and tg_channel in config.py "
+            "(or CYBRPLAY_TG_API_ID, CYBRPLAY_TG_API_HASH, CYBRPLAY_TG_CHANNEL)."
+        )
+    from telethon.sync import TelegramClient
+
+    client = TelegramClient(str(SESSION_PATH), int(tg_api_id), tg_api_hash)
+    client.start()
+    return client
+
+
+def _extract_audio_info(message: Any) -> dict[str, Any] | None:
+    """Extract track metadata from a Telegram message if it holds supported audio."""
+    doc = getattr(message, "document", None)
+    if doc is None:
+        return None
+
+    from telethon.tl.types import DocumentAttributeAudio, DocumentAttributeFilename
+
+    file_name = ""
+    title = ""
+    artist = ""
+    for attr in getattr(doc, "attributes", []):
+        if isinstance(attr, DocumentAttributeFilename):
+            file_name = attr.file_name or ""
+        elif isinstance(attr, DocumentAttributeAudio):
+            if getattr(attr, "voice", False):
+                return None
+            title = attr.title or ""
+            artist = attr.performer or ""
+
+    ext = Path(file_name).suffix.lower() if file_name else ""
+    if not ext:
+        mime = getattr(doc, "mime_type", "") or ""
+        ext = (mimetypes.guess_extension(mime) or "").lower()
+        if ext == ".mpga":
+            ext = ".mp3"
+
+    if ext not in supported:
+        return None
+
+    stem = Path(file_name).stem if file_name else f"track_{message.id}"
+    return {
+        "msg_id": message.id,
+        "title": title or stem,
+        "artist": artist or "Unknown Artist",
+        "album": str(tg_channel).lstrip("@") or "Telegram",
+        "ext": ext,
+        "file_name": file_name or f"{message.id}{ext}",
+    }
+
+
+def _group_tracks(tracks: dict[str, dict[str, Any]]) -> dict[str, list[str]]:
+    """Group indexed Telegram tracks into the same genre mapping as library.py."""
+    genres: dict[str, list[str]] = {}
+    for track_id, entry in tracks.items():
+        album = entry.get("album", "Telegram") or "Telegram"
+        genres.setdefault(album, []).append(track_id)
+
+    singles = [tid for tids in genres.values() if len(tids) == 1 for tid in tids]
+    for genre, tids in list(genres.items()):
+        if len(tids) == 1:
+            genres.pop(genre)
+    if singles:
+        genres["Singles"] = singles
+
+    return dict(sorted(genres.items(), key=lambda item: len(item[1]), reverse=True))
+
+
+def scan_channel() -> dict[str, list[str]]:
+    """Index audio messages from the configured Telegram channel and return grouped track IDs."""
+    global _tracks_index
+    if not tg_api_id or not tg_api_hash or not tg_channel:
+        return {}
+
+    cached_channel, cached_tracks = _load_index()
+    channel_key = str(tg_channel)
+    if cached_channel != channel_key:
+        cached_tracks = {}
+
+    max_id = max((int(t["msg_id"]) for t in cached_tracks.values()), default=0)
+
+    try:
+        with _create_client() as client:
+            entity = client.get_entity(_parse_channel(tg_channel))
+            for message in client.iter_messages(entity, min_id=max_id):
+                info = _extract_audio_info(message)
+                if info is not None:
+                    cached_tracks[f"tg:{message.id}"] = info
+    except Exception as exc:
+        print(f"Telegram scan failed: {exc}")
+
+    _tracks_index = cached_tracks
+    _save_index(channel_key, cached_tracks)
+    return _group_tracks(cached_tracks)
+
+
+def get_track_metadata(track_id: str) -> dict[str, str]:
+    """Return cached metadata for a Telegram track ID."""
+    global _tracks_index
+    if not _tracks_index:
+        _, _tracks_index = _load_index()
+    entry = _tracks_index.get(track_id, {})
+    return {
+        "title": str(entry.get("title", track_id)),
+        "artist": str(entry.get("artist", "Unknown Artist")),
+        "album": str(entry.get("album", "Telegram")),
+    }
+
+
+def ensure_downloaded(track_id: str) -> str | None:
+    """Download a Telegram track into tg_cache_dir if not already cached, returning its path."""
+    global _tracks_index
+    if not _tracks_index:
+        _, _tracks_index = _load_index()
+
+    entry = _tracks_index.get(track_id)
+    if not entry:
+        return None
+
+    msg_id = int(entry["msg_id"])
+    ext = str(entry.get("ext", ".mp3"))
+    cache_dir = Path(tg_cache_dir)
+    cache_dir.mkdir(parents=True, exist_ok=True)
+    dest = cache_dir / f"{msg_id}{ext}"
+
+    with _download_lock:
+        if dest.is_file() and dest.stat().st_size > 0:
+            return str(dest)
+
+        part = cache_dir / f"{msg_id}{ext}.part"
+        try:
+            with _create_client() as client:
+                entity = client.get_entity(_parse_channel(tg_channel))
+                message = client.get_messages(entity, ids=msg_id)
+                if message is None:
+                    return None
+                downloaded = client.download_media(message, file=str(part))
+                if not downloaded or not Path(downloaded).is_file():
+                    return None
+                Path(downloaded).replace(dest)
+                return str(dest)
+        except Exception as exc:
+            print(f"Telegram download failed for {track_id}: {exc}")
+            if part.is_file():
+                part.unlink(missing_ok=True)
+            return None
+
+
+def prefetch_track(track_id: str) -> None:
+    """Prefetch a Telegram track in a background daemon thread."""
+    if not track_id.startswith("tg:"):
+        return
+    threading.Thread(target=ensure_downloaded, args=(track_id,), daemon=True).start()
