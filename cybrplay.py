@@ -173,7 +173,7 @@ def renderer() -> None:
             visualiser_render.render_visualiser(bars, screen_height, bar_width)
             subtitle = player.get_current_subtitle()
             fading_in, fading_in_frames = ui_render.song_and_metadata(
-                waiting_for_next, fading_in_frames, fading_in, font, font2, font4, info, title, subtitle, info_x, song_x, gap_frames, screen_width
+                waiting_for_next, fading_in_frames, fading_in, font, font2, font4, info, title, subtitle, info_x, song_x, gap_frames, screen_width, screen_height
             )
             raylib.EndDrawing()
     finally:
