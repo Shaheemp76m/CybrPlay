@@ -32,7 +32,7 @@ def renderer() -> None:
 
     raylib.SetConfigFlags(
         raylib.FLAG_WINDOW_RESIZABLE
-        #| raylib.FLAG_WINDOW_TRANSPARENT
+        | raylib.FLAG_WINDOW_TRANSPARENT
         #| raylib.FLAG_VSYNC_HINT
     )
     raylib.InitWindow(700, 480, b"cybrplay")
@@ -64,7 +64,8 @@ def renderer() -> None:
     ismenu = False
     cursor = player.selected_genre
     go_to: str = ""
-    bars: list[int] = [0] * no_of_bars
+    target_bars: list[int] = [0] * no_of_bars
+    bars: list[float] = [0.0] * no_of_bars
 
     try:
         while not raylib.WindowShouldClose():
@@ -126,10 +127,15 @@ def renderer() -> None:
                         go_to = "prevalbum"
                     waiting_for_next, fading_in = player.next_song()
 
-            bars = cava.read_latest_frame(visualiser, bars)
+            target_bars = cava.read_latest_frame(visualiser, target_bars)
+            if len(bars) != len(target_bars):
+                bars = [float(value) for value in target_bars]
+            else:
+                for i, target in enumerate(target_bars):
+                    bars[i] += (target - bars[i]) * 0.35
 
             raylib.BeginDrawing()
-            raylib.ClearBackground(raylib.BLANK)  # pyright: ignore[reportUnknownMemberType]
+            raylib.ClearBackground((40, 40, 40, 242))  # matches kitty (#282828, 0.95 opacity)
 
             progress, waiting_for_next, go_to = player.song_progress(waiting_for_next, go_to)
 
