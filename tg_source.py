@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import io
 import json
 import mimetypes
 import queue
@@ -7,6 +8,8 @@ import subprocess
 import threading
 from pathlib import Path
 from typing import Any
+
+import mutagen
 
 from config import supported, tg_api_hash, tg_api_id, tg_cache_dir, tg_channel
 
@@ -108,21 +111,66 @@ def _extract_audio_info(message: Any) -> dict[str, Any] | None:
     }
 
 
+def _read_genre_from_file(path: Path) -> str:
+    """Read the genre tag from a local audio file."""
+    try:
+        audio = mutagen.File(path, easy=True)
+        if audio is None:
+            return ""
+        genres = audio.get("genre") or []
+        return ", ".join(str(g).strip() for g in genres if str(g).strip())
+    except Exception:
+        return ""
+
+
+def _read_genre_from_bytes(buf: bytes, ext: str) -> str:
+    """Read the genre tag from an in-memory audio header prefix."""
+    try:
+        bio = io.BytesIO(buf)
+        bio.name = f"track{ext}"
+        audio = mutagen.File(bio, easy=True)
+        if audio is None:
+            return ""
+        genres = audio.get("genre") or []
+        return ", ".join(str(g).strip() for g in genres if str(g).strip())
+    except Exception:
+        return ""
+
+
+def _peek_genre(client: Any, message: Any, ext: str) -> str:
+    """Fetch only the audio header (up to 256 KB) to extract the genre tag."""
+    local_path = get_cached_path(f"tg:{message.id}")
+    if local_path:
+        return _read_genre_from_file(Path(local_path))
+
+    doc = getattr(message, "document", None)
+    if doc is None:
+        return ""
+
+    buf = bytearray()
+    try:
+        for idx, chunk in enumerate(client.iter_download(doc, chunk_size=65536)):
+            buf.extend(chunk)
+            genre = _read_genre_from_bytes(bytes(buf), ext)
+            if genre or idx >= 15:
+                return genre
+    except Exception:
+        pass
+    return ""
+
+
 def _group_tracks(tracks: dict[str, dict[str, Any]]) -> dict[str, list[str]]:
-    """Group indexed Telegram tracks by artist (or real album) like library.py."""
-    channel_name = str(tg_channel).lstrip("@") or "Telegram"
+    """Group indexed Telegram tracks by genre (with single-song genres in Singles)."""
     genres: dict[str, list[str]] = {}
     for track_id, entry in tracks.items():
-        album = str(entry.get("album", "")).strip()
-        artist = str(entry.get("artist", "")).strip()
-        group_source = album if album and album not in (channel_name, "Telegram") else artist
-        names = [name.strip() for name in group_source.split(",") if name.strip()]
+        genre_str = str(entry.get("genre", "")).strip()
+        names = [name.strip() for name in genre_str.split(",") if name.strip()]
         if not names:
-            names = ["Unknown Artist"]
+            names = ["Unknown Genre"]
         for name in names:
             genres.setdefault(name, []).append(track_id)
 
-    singles = [tid for tids in genres.values() if len(tids) == 1 for tid in tids]
+    singles = list(dict.fromkeys(tid for tids in genres.values() if len(tids) == 1 for tid in tids))
     for genre, tids in list(genres.items()):
         if len(tids) == 1:
             genres.pop(genre)
@@ -133,7 +181,7 @@ def _group_tracks(tracks: dict[str, dict[str, Any]]) -> dict[str, list[str]]:
 
 
 def scan_channel() -> dict[str, list[str]]:
-    """Index audio messages from the configured Telegram channel and return grouped track IDs."""
+    """Index audio messages from the configured Telegram channel and peek genre headers."""
     global _tracks_index
     if not tg_api_id or not tg_api_hash or not tg_channel:
         return {}
@@ -145,13 +193,36 @@ def scan_channel() -> dict[str, list[str]]:
 
     max_id = max((int(t["msg_id"]) for t in cached_tracks.values()), default=0)
 
+    # First, fill genre from any tracks already cached locally
+    for track_id, entry in cached_tracks.items():
+        if "genre" not in entry:
+            local_path = get_cached_path(track_id)
+            if local_path:
+                entry["genre"] = _read_genre_from_file(Path(local_path))
+
+    missing_ids = [int(entry["msg_id"]) for entry in cached_tracks.values() if "genre" not in entry]
+
     try:
         with _create_client() as client:
             entity = client.get_entity(_parse_channel(tg_channel))
             for message in client.iter_messages(entity, min_id=max_id):
                 info = _extract_audio_info(message)
                 if info is not None:
+                    info["genre"] = _peek_genre(client, message, info["ext"])
                     cached_tracks[f"tg:{message.id}"] = info
+
+            if missing_ids:
+                print(f"Scanning genre tags for {len(missing_ids)} Telegram tracks...")
+                for i in range(0, len(missing_ids), 50):
+                    batch = missing_ids[i : i + 50]
+                    messages = client.get_messages(entity, ids=batch)
+                    for msg in messages:
+                        if msg is None:
+                            continue
+                        tid = f"tg:{msg.id}"
+                        if tid in cached_tracks:
+                            cached_tracks[tid]["genre"] = _peek_genre(client, msg, cached_tracks[tid]["ext"])
+                    _save_index(channel_key, cached_tracks)
     except Exception as exc:
         print(f"Telegram scan failed: {exc}")
 
