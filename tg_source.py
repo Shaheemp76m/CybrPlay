@@ -2,6 +2,8 @@ from __future__ import annotations
 
 import json
 import mimetypes
+import queue
+import subprocess
 import threading
 from pathlib import Path
 from typing import Any
@@ -73,6 +75,7 @@ def _extract_audio_info(message: Any) -> dict[str, Any] | None:
     file_name = ""
     title = ""
     artist = ""
+    duration = 0
     for attr in getattr(doc, "attributes", []):
         if isinstance(attr, DocumentAttributeFilename):
             file_name = attr.file_name or ""
@@ -81,6 +84,7 @@ def _extract_audio_info(message: Any) -> dict[str, Any] | None:
                 return None
             title = attr.title or ""
             artist = attr.performer or ""
+            duration = int(getattr(attr, "duration", 0) or 0)
 
     ext = Path(file_name).suffix.lower() if file_name else ""
     if not ext:
@@ -98,6 +102,7 @@ def _extract_audio_info(message: Any) -> dict[str, Any] | None:
         "title": title or stem,
         "artist": artist or "Unknown Artist",
         "album": str(tg_channel).lstrip("@") or "Telegram",
+        "duration": duration,
         "ext": ext,
         "file_name": file_name or f"{message.id}{ext}",
     }
@@ -148,7 +153,7 @@ def scan_channel() -> dict[str, list[str]]:
     return _group_tracks(cached_tracks)
 
 
-def get_track_metadata(track_id: str) -> dict[str, str]:
+def get_track_metadata(track_id: str) -> dict[str, Any]:
     """Return cached metadata for a Telegram track ID."""
     global _tracks_index
     if not _tracks_index:
@@ -158,7 +163,166 @@ def get_track_metadata(track_id: str) -> dict[str, str]:
         "title": str(entry.get("title", track_id)),
         "artist": str(entry.get("artist", "Unknown Artist")),
         "album": str(entry.get("album", "Telegram")),
+        "duration": int(entry.get("duration", 0) or 0),
     }
+
+
+def get_cached_path(track_id: str) -> str | None:
+    """Return the local cached file path for track_id if already downloaded."""
+    global _tracks_index
+    if not _tracks_index:
+        _, _tracks_index = _load_index()
+    entry = _tracks_index.get(track_id)
+    if not entry:
+        return None
+    msg_id = int(entry["msg_id"])
+    ext = str(entry.get("ext", ".mp3"))
+    dest = Path(tg_cache_dir) / f"{msg_id}{ext}"
+    if dest.is_file() and dest.stat().st_size > 0:
+        return str(dest)
+    return None
+
+
+class TelegramAudioStream:
+    """Streams a Telegram audio document through ffmpeg into 44.1 kHz stereo PCM chunks."""
+
+    SAMPLE_RATE = 44100
+    CHANNELS = 2
+    SAMPLE_BYTES = 2
+    BUFFER_FRAMES = 4096
+    CHUNK_BYTES = BUFFER_FRAMES * CHANNELS * SAMPLE_BYTES
+
+    def __init__(self, track_id: str) -> None:
+        global _tracks_index
+        if not _tracks_index:
+            _, _tracks_index = _load_index()
+
+        entry = _tracks_index.get(track_id)
+        if not entry:
+            raise KeyError(f"Unknown Telegram track: {track_id}")
+
+        self.msg_id = int(entry["msg_id"])
+        self.ext = str(entry.get("ext", ".mp3"))
+        self.eof = False
+        self.error: str | None = None
+        self._stop_event = threading.Event()
+        self._pcm_queue: queue.Queue[bytes] = queue.Queue(maxsize=64)
+
+        cache_dir = Path(tg_cache_dir)
+        cache_dir.mkdir(parents=True, exist_ok=True)
+        self._dest = cache_dir / f"{self.msg_id}{self.ext}"
+        self._part = cache_dir / f"{self.msg_id}{self.ext}.part"
+
+        self._ffmpeg = subprocess.Popen(
+            [
+                "ffmpeg",
+                "-loglevel",
+                "error",
+                "-i",
+                "pipe:0",
+                "-f",
+                "s16le",
+                "-acodec",
+                "pcm_s16le",
+                "-ac",
+                str(self.CHANNELS),
+                "-ar",
+                str(self.SAMPLE_RATE),
+                "pipe:1",
+            ],
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            bufsize=0,
+        )
+
+        self._feed_thread = threading.Thread(target=self._feed_telegram, daemon=True)
+        self._read_thread = threading.Thread(target=self._read_pcm, daemon=True)
+        self._feed_thread.start()
+        self._read_thread.start()
+
+    def _feed_telegram(self) -> None:
+        completed = False
+        try:
+            with _create_client() as client, open(self._part, "wb") as cache_file:
+                entity = client.get_entity(_parse_channel(tg_channel))
+                message = client.get_messages(entity, ids=self.msg_id)
+                if message is None or getattr(message, "document", None) is None:
+                    self.error = "Track message not found"
+                    return
+
+                for chunk in client.iter_download(message.document, chunk_size=65536):
+                    if self._stop_event.is_set():
+                        return
+                    cache_file.write(chunk)
+                    if self._ffmpeg.stdin is not None:
+                        self._ffmpeg.stdin.write(chunk)
+                        self._ffmpeg.stdin.flush()
+                completed = not self._stop_event.is_set()
+        except BrokenPipeError:
+            pass
+        except Exception as exc:
+            self.error = str(exc)
+            print(f"Telegram stream error for msg {self.msg_id}: {exc}")
+        finally:
+            if self._ffmpeg.stdin is not None:
+                try:
+                    self._ffmpeg.stdin.close()
+                except Exception:
+                    pass
+            if completed and self._part.is_file() and self._part.stat().st_size > 0:
+                self._part.replace(self._dest)
+            elif self._part.is_file():
+                self._part.unlink(missing_ok=True)
+
+    def _read_pcm(self) -> None:
+        stdout = self._ffmpeg.stdout
+        if stdout is None:
+            self.eof = True
+            return
+
+        pending = bytearray()
+        try:
+            while not self._stop_event.is_set():
+                data = stdout.read(self.CHUNK_BYTES - len(pending))
+                if not data:
+                    break
+                pending.extend(data)
+                if len(pending) == self.CHUNK_BYTES:
+                    self._put_chunk(bytes(pending))
+                    pending.clear()
+            if pending and not self._stop_event.is_set():
+                pending.extend(b"\x00" * (self.CHUNK_BYTES - len(pending)))
+                self._put_chunk(bytes(pending))
+        finally:
+            self.eof = True
+
+    def _put_chunk(self, chunk: bytes) -> None:
+        while not self._stop_event.is_set():
+            try:
+                self._pcm_queue.put(chunk, timeout=0.1)
+                return
+            except queue.Full:
+                continue
+
+    def read_chunk(self) -> bytes | None:
+        try:
+            return self._pcm_queue.get_nowait()
+        except queue.Empty:
+            return None
+
+    def empty(self) -> bool:
+        return self._pcm_queue.empty()
+
+    def stop(self) -> None:
+        self._stop_event.set()
+        if self._ffmpeg.poll() is None:
+            self._ffmpeg.terminate()
+            try:
+                self._ffmpeg.wait(timeout=1)
+            except subprocess.TimeoutExpired:
+                self._ffmpeg.kill()
+        if self._part.is_file():
+            self._part.unlink(missing_ok=True)
 
 
 def ensure_downloaded(track_id: str) -> str | None:

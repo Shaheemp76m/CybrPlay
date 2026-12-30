@@ -1,4 +1,5 @@
 import raylib
+from raylib import ffi
 import json
 from pathlib import Path
 import mutagen
@@ -8,33 +9,58 @@ from config import *
 
 music = None
 audio = None
+audio_stream = None
+tg_stream = None
+stream_frames_played: int = 0
+stream_duration: float = 0.0
+is_paused: bool = False
 
 def stop_current_music() -> None:
-    global music
+    global music, audio_stream, tg_stream, stream_frames_played, stream_duration, is_paused
     if "music" in globals() and music is not None:
         try:
             raylib.StopMusicStream(music)  # pyright: ignore[reportUnknownMemberType]
         except Exception:
             pass
         music = None
+    if audio_stream is not None:
+        try:
+            raylib.StopAudioStream(audio_stream)  # pyright: ignore[reportUnknownMemberType]
+            raylib.UnloadAudioStream(audio_stream)  # pyright: ignore[reportUnknownMemberType]
+        except Exception:
+            pass
+        audio_stream = None
+    if tg_stream is not None:
+        try:
+            tg_stream.stop()
+        except Exception:
+            pass
+        tg_stream = None
+    stream_frames_played = 0
+    stream_duration = 0.0
+    is_paused = False
 
 def _load_track(track_id: str) -> tuple[bytes, bytes]:
-    """Resolve metadata and start streaming a local or Telegram-cached track."""
-    global music, audio
+    """Resolve metadata and start streaming a local or Telegram track."""
+    global music, audio, audio_stream, tg_stream, stream_frames_played, stream_duration, is_paused
 
+    is_paused = False
     if track_id.startswith("tg:"):
         meta = tg_source.get_track_metadata(track_id)
-        local_path = tg_source.ensure_downloaded(track_id)
-        if songs and len(songs) > 1:
-            next_id = songs[(current_song + 1) % len(songs)]
-            tg_source.prefetch_track(next_id)
-        if not local_path:
-            music = None
-            audio = None
-            return meta["title"].encode(), b"Telegram download failed"
         title_text = meta["title"]
         album_text = meta["album"]
         artist_text = meta["artist"]
+        cached_path = tg_source.get_cached_path(track_id)
+        if cached_path:
+            music = raylib.LoadMusicStream(cached_path.encode())
+            raylib.PlayMusicStream(music)  # pyright: ignore[reportUnknownMemberType]
+        else:
+            stream_frames_played = 0
+            stream_duration = float(meta.get("duration", 0) or 0)
+            tg_stream = tg_source.TelegramAudioStream(track_id)
+            audio_stream = raylib.LoadAudioStream(44100, 16, 2)
+            raylib.PlayAudioStream(audio_stream)
+        return title_text.encode(), f"{album_text} - {artist_text}".encode()
     else:
         local_path = track_id
         try:
@@ -51,6 +77,31 @@ def _load_track(track_id: str) -> tuple[bytes, bytes]:
     music = raylib.LoadMusicStream(local_path.encode())
     raylib.PlayMusicStream(music)  # pyright: ignore[reportUnknownMemberType]
     return title_text.encode(), f"{album_text} - {artist_text}".encode()
+
+
+def update_playback() -> None:
+    """Pump the active music stream or live Telegram PCM stream."""
+    global stream_frames_played
+    if music is not None:
+        raylib.UpdateMusicStream(music)  # pyright: ignore[reportUnknownMemberType]
+    elif audio_stream is not None and tg_stream is not None and not is_paused:
+        while raylib.IsAudioStreamProcessed(audio_stream):
+            chunk = tg_stream.read_chunk()
+            if not chunk:
+                break
+            frames = len(chunk) // 4
+            raylib.UpdateAudioStream(audio_stream, ffi.from_buffer(chunk), frames)
+            stream_frames_played += frames
+
+
+def pause_playback() -> None:
+    """Pause whichever playback stream is currently active."""
+    global is_paused
+    if music is not None:
+        raylib.PauseMusicStream(music)  # pyright: ignore[reportUnknownMemberType]
+    elif audio_stream is not None:
+        raylib.PauseAudioStream(audio_stream)
+    is_paused = True
 
 
 def start_playing(font: raylib.Font, font2: raylib.Font, screen_width: int):
@@ -125,27 +176,50 @@ def song_change(go_to: str, font: raylib.Font, font2: raylib.Font, cursor: int, 
     return fading_in, fading_in_frames, title, info, song_x, info_x, cursor
 
 def pause(paused: bool) -> bool:
-    global music
-    if "music" not in globals() or music is None:
+    global music, audio_stream, is_paused
+    if music is None and audio_stream is None:
         return paused
     if paused:
-        raylib.ResumeMusicStream(music)  # pyright: ignore[reportUnknownMemberType]
+        if music is not None:
+            raylib.ResumeMusicStream(music)  # pyright: ignore[reportUnknownMemberType]
+        elif audio_stream is not None:
+            raylib.ResumeAudioStream(audio_stream)
         paused = False
     else:
-        raylib.PauseMusicStream(music)  # pyright: ignore[reportUnknownMemberType]
+        if music is not None:
+            raylib.PauseMusicStream(music)  # pyright: ignore[reportUnknownMemberType]
+        elif audio_stream is not None:
+            raylib.PauseAudioStream(audio_stream)
         paused = True
+    is_paused = paused
     return paused
 
 def next_song():
-    global music
-    if "music" in globals() and music is not None:
-        raylib.PauseMusicStream(music)  # pyright: ignore[reportUnknownMemberType]
+    pause_playback()
     waiting_for_next = True
     fading_in = True
     return waiting_for_next, fading_in
 
 def song_progress(waiting_for_next: bool, go_to: str):
     global current_song, music
+    if audio_stream is not None and tg_stream is not None and songs:
+        played_sec = stream_frames_played / 44100.0
+        finished = (
+            tg_stream.eof
+            and tg_stream.empty()
+            and raylib.IsAudioStreamProcessed(audio_stream)
+        )
+        if finished:
+            progress = 1.0
+            pause_playback()
+            waiting_for_next = True
+            go_to = "nextalbum" if current_song == len(songs) - 1 else "next"
+        elif stream_duration > 0:
+            progress = min(1.0, played_sec / stream_duration)
+        else:
+            progress = 0.0
+        return progress, waiting_for_next, go_to
+
     if "music" not in globals() or music is None or not songs:
         return 0.0, waiting_for_next, go_to
 

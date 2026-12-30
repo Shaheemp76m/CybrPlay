@@ -76,8 +76,7 @@ def renderer() -> None:
                 starting = False
 
             if not waiting_for_next:
-                if player.music is not None:
-                    raylib.UpdateMusicStream(player.music)  # pyright: ignore[reportUnknownMemberType]
+                player.update_playback()
                 go_to = "next"
             else:
                 if gap_frames >= gap_btw_tracks:
@@ -105,8 +104,7 @@ def renderer() -> None:
                     ismenu = False
             else:
                 if raylib.IsKeyPressed(raylib.KEY_DOWN):
-                    if player.music is not None:
-                        raylib.PauseMusicStream(player.music)  # pyright: ignore[reportUnknownMemberType]
+                    player.pause_playback()
                     ismenu = True
                     waiting_for_next = True
 
