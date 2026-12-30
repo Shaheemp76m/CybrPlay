@@ -156,8 +156,9 @@ def renderer() -> None:
             if len(bars) != len(target_bars):
                 bars = [float(value) for value in target_bars]
             else:
+                alpha = min(1.0, max(0.05, raylib.GetFrameTime() * 28.0))
                 for i, target in enumerate(target_bars):
-                    bars[i] += (target - bars[i]) * 0.35
+                    bars[i] += (target - bars[i]) * alpha
 
             raylib.BeginDrawing()
             raylib.ClearBackground((40, 40, 40, 255))  # matches kitty #282828; Hyprland applies 0.95 opacity
