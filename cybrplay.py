@@ -91,6 +91,7 @@ def renderer() -> None:
                         fading_in, fading_in_frames, title, info, song_x, info_x, cursor = player.song_change(
                             go_to, font, font2, cursor, screen_width
                         )
+                        paused = False
                         mpris.update_state(paused, title, info)
                         waiting_for_next = False
                         gap_frames = 0

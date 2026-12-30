@@ -475,14 +475,21 @@ class TelegramAudioStream:
         self._stop_event.set()
         if not self._feed_future.done():
             self._feed_future.cancel()
-        if self._ffmpeg.poll() is None:
-            self._ffmpeg.terminate()
-            try:
-                self._ffmpeg.wait(timeout=1)
-            except subprocess.TimeoutExpired:
-                self._ffmpeg.kill()
-        if self._part.is_file():
-            self._part.unlink(missing_ok=True)
+
+        proc = self._ffmpeg
+        part = self._part
+
+        def _cleanup() -> None:
+            if proc.poll() is None:
+                proc.terminate()
+                try:
+                    proc.wait(timeout=1)
+                except subprocess.TimeoutExpired:
+                    proc.kill()
+            if part.is_file():
+                part.unlink(missing_ok=True)
+
+        threading.Thread(target=_cleanup, daemon=True).start()
 
 
 def ensure_downloaded(track_id: str) -> str | None:
