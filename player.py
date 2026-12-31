@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import json
 from pathlib import Path
 from typing import Any
 
@@ -10,9 +9,9 @@ from raylib import ffi
 
 import library
 import lyrics
+import state
 import tg_source
 
-STATE_PATH = Path(__file__).parent / "state.json"
 STREAM_SAMPLE_RATE = 44100
 STREAM_FRAME_BYTES = 4  # stereo 16-bit PCM
 
@@ -287,17 +286,9 @@ def change_genre(selected_genre_idx: int, current_song_idx: int) -> None:
 
 
 def load_state() -> tuple[list[str], int, int, list[str]]:
-    """Restore selected genre and song index from state.json."""
+    """Restore selected genre and song index from state storage."""
     global current_song, selected_genre, songs, genre_names
-    state = {"current_song": 0, "selected_genre": 0}
-    if STATE_PATH.is_file():
-        try:
-            with open(STATE_PATH, "r", encoding="utf-8") as f:
-                loaded = json.load(f)
-                if isinstance(loaded, dict):
-                    state.update(loaded)
-        except Exception:
-            pass
+    saved_genre, saved_song = state.load()
 
     genre_names = list(genres.keys())
     if not genre_names:
@@ -306,26 +297,12 @@ def load_state() -> tuple[list[str], int, int, list[str]]:
         selected_genre = 0
         return songs, current_song, selected_genre, genre_names
 
-    selected_genre = int(state.get("selected_genre", 0))
-    if not 0 <= selected_genre < len(genre_names):
-        selected_genre = 0
-
+    selected_genre = saved_genre if 0 <= saved_genre < len(genre_names) else 0
     songs = genres[genre_names[selected_genre]]
-    current_song = int(state.get("current_song", 0))
-    if not 0 <= current_song < len(songs):
-        current_song = 0
-
+    current_song = saved_song if 0 <= saved_song < len(songs) else 0
     return songs, current_song, selected_genre, genre_names
 
 
 def save_state() -> None:
-    """Persist selected genre and song index to state.json."""
-    state = {
-        "current_song": current_song,
-        "selected_genre": selected_genre,
-    }
-    try:
-        with open(STATE_PATH, "w", encoding="utf-8") as f:
-            json.dump(state, f, indent=4)
-    except Exception:
-        pass
+    """Persist selected genre and song index to state storage."""
+    state.save(selected_genre, current_song)
