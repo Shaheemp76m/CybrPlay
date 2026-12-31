@@ -59,6 +59,7 @@ def renderer() -> None:
 
     raylib.SetTargetFPS(render_fps)
 
+    player.init_library()
     visualiser = cava.start()
     mpris.start()
     waiting_for_next = False
@@ -77,7 +78,7 @@ def renderer() -> None:
         while not should_quit and not raylib.WindowShouldClose():
             update_screen()
             if starting:
-                fading_in, fading_in_frames, title, info, song_x, info_x = player.start_playing(font, font2, screen_width)
+                fading_in, fading_in_frames, title, info = player.start_playing()
                 bar_width, song_x, info_x = update_layout(font, font2, title, info)
                 mpris.update_state(paused, title, info)
                 starting = False
@@ -90,9 +91,8 @@ def renderer() -> None:
                     if ismenu:
                         menu.render_menu(font3, cursor, screen_width)
                     else:
-                        fading_in, fading_in_frames, title, info, song_x, info_x, cursor = player.song_change(
-                            go_to, font, font2, cursor, screen_width
-                        )
+                        fading_in, fading_in_frames, title, info, cursor = player.song_change(go_to, cursor)
+                        bar_width, song_x, info_x = update_layout(font, font2, title, info)
                         paused = False
                         mpris.update_state(paused, title, info)
                         waiting_for_next = False
@@ -165,7 +165,7 @@ def renderer() -> None:
             raylib.BeginDrawing()
             raylib.ClearBackground((40, 40, 40, 255))  # matches kitty #282828; Hyprland applies 0.95 opacity
 
-            _, waiting_for_next, go_to = player.song_progress(waiting_for_next, go_to)
+            waiting_for_next, go_to = player.check_track_end(waiting_for_next, go_to)
 
             if raylib.IsWindowResized():
                 bar_width, song_x, info_x = update_layout(font, font2, title, info)
